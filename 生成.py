@@ -17,12 +17,15 @@ import re
 # 本脚本放在「引用材料包」里，上一级就是简历工作区。换机器时可用环境变量覆盖：
 #   CV_ROOT   简历工作区根目录（含 final/ 与语料导出）
 #   CV_CORPUS conversations.json 的完整路径
+#   CV_RESUME 简历正文路径（默认取本目录的《简历正文.md》）
 HERE = os.path.dirname(os.path.abspath(__file__))
 CV = os.environ.get('CV_ROOT') or os.path.dirname(HERE)
 CORP = os.environ.get('CV_CORPUS') or os.path.join(CV, 'deepseek_data-2026-11-03', 'conversations.json')
 OUT = HERE
 FR = os.path.join(OUT, '片段')
-SRC = os.path.join(CV, 'final', '预终稿.txt')
+SRC = os.environ.get('CV_RESUME') or os.path.join(HERE, '简历正文.md')
+if not os.path.exists(SRC):
+    SRC = os.path.join(CV, 'final', '预终稿.txt')
 
 CIT = re.compile(r'[0-9a-f]{8}')
 
@@ -56,14 +59,19 @@ def parse(body):
     return merged
 
 
-def load_notes(text):
-    """从文末「注释」块里读出 [n] -> 原始引用内容。"""
-    m = re.search(r'\n注释\n', text)
-    notes = {}
+def split_notes(text):
+    """切出正文与「注释」块。两种稿子都认：`注释`/`## 注释`。"""
+    m = re.search(r'\n#{0,6}\s*注释\s*\n', text)
     if not m:
-        return notes
-    for line in text[m.end():].split('\n'):
-        mm = re.fullmatch(r'\[(\d+)\]\s*(.+)', line.strip())
+        return text, ''
+    return text[:m.start()], text[m.end():]
+
+
+def load_notes(block):
+    """从注释块里读出 [n] / [^n] -> 原始引用内容。"""
+    notes = {}
+    for line in block.split('\n'):
+        mm = re.fullmatch(r'\[\^?(\d+)\]\s*:?\s*(.+)', line.strip())
         if mm:
             notes[int(mm.group(1))] = mm.group(2)
     return notes
@@ -78,12 +86,12 @@ def main():
     conv = {c['id'][:8]: c for c in data}
 
     raw = open(SRC, encoding='utf-8').read()
-    notes = load_notes(raw)
-    body_part = raw.split('\n注释\n')[0]
+    body_part, notes_block = split_notes(raw)
+    notes = load_notes(notes_block)
 
     def expand(line):
-        """把正文里的 [12] 换回 [eae12e37/9...]，注释块本身不参与扫描。"""
-        return re.sub(r'\[(\d+)\]', lambda m: '[' + notes.get(int(m.group(1)), m.group(1)) + ']', line)
+        """把正文里的 [12] / [^12] 换回 [eae12e37/9...]，注释块本身不参与扫描。"""
+        return re.sub(r'\[\^?(\d+)\]', lambda m: '[' + notes.get(int(m.group(1)), m.group(1)) + ']', line)
 
     lines = body_part.split('\n')
     brk = re.compile(r'\[([^\]]*)\]')
@@ -105,7 +113,7 @@ def main():
             seg = [x for x in re.split(r'(?<=[。；！？])', line) if '[' + body + ']' in x]
             claim = seg[0].strip() if seg else line.strip()[:80]
             buf = [f'# L{ln:02d}-{k}｜`{body}`\n',
-                   f'**出处** 最终稿第 {ln} 行\n',
+                   f'**出处** 简历正文第 {ln} 行\n',
                    f'**它支撑的那一句**  \n> {claim}\n\n---\n']
             cnt = 0
             for cid, idxs in pairs:
